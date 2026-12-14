@@ -96,8 +96,9 @@ export function ChecklistPanel({
     Number.isFinite(editDraft.estimatedPrice) &&
     editDraft.estimatedPrice >= 0
 
-  const checkedCount = items.filter((item) => item.checked).length
-  const checkedTotal = items.reduce(
+  const cartItems = items.filter((item) => item.checked)
+  const cartCount = cartItems.length
+  const cartTotal = cartItems.reduce(
     (sum, item) =>
       item.checked && Number.isFinite(item.estimatedPrice)
         ? sum + item.estimatedPrice
@@ -109,10 +110,10 @@ export function ChecklistPanel({
     <section className="section-block checklist-panel">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">마트 전 체크리스트</span>
-          <h2>살 품목과 예상 금액</h2>
+          <span className="eyebrow">마트 전 장바구니</span>
+          <h2>담은 품목과 예상 금액</h2>
         </div>
-        <span className="section-caption">{checkedCount}개 체크됨</span>
+        <span className="section-caption">{cartCount}개 담김</span>
       </div>
 
       <div className="checklist-form">
@@ -196,24 +197,19 @@ export function ChecklistPanel({
           disabled={!valid}
           onClick={submit}
         >
-          품목 추가
+          장바구니 담기
         </button>
       </div>
 
-      {items.length === 0 ? (
-        <p className="empty-state">추가한 장보기 품목이 없습니다.</p>
+      {cartItems.length === 0 ? (
+        <p className="empty-state">장바구니가 비었습니다.</p>
       ) : (
         <ul className="checklist-list">
-          {items.map((item) => (
+          {cartItems.map((item, index) => (
             <li key={item.id} className={item.checked ? 'is-checked' : ''}>
-              <input
-                type="checkbox"
-                checked={item.checked}
-                onChange={() =>
-                  onUpdate(item.id, { checked: !item.checked })
-                }
-                aria-label={`${item.name} 체크`}
-              />
+              <span className="cart-item-number" aria-hidden="true">
+                {index + 1}
+              </span>
               {editingId === item.id && editDraft ? (
                 <div className="checklist-edit-form">
                   <label className="field">
@@ -367,16 +363,16 @@ export function ChecklistPanel({
       )}
 
       <div className="checklist-total">
-        <span>체크 항목 예상 합계</span>
-        <strong>{formatCurrency(checkedTotal)}원</strong>
+        <span>장바구니 예상 합계</span>
+        <strong>{formatCurrency(cartTotal)}원</strong>
       </div>
       <button
         type="button"
         className="bulk-confirm-button"
-        disabled={checkedCount === 0}
+        disabled={cartCount === 0}
         onClick={onBulkConfirm}
       >
-        체크 항목 구매 내역으로 일괄 확정
+        장바구니 구매 확정
       </button>
     </section>
   )

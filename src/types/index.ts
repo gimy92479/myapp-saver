@@ -12,6 +12,8 @@ export type ExpenseCategory =
 
 export type Promotion = 'none' | '1+1' | '2+1'
 
+export type StorePriceSource = 'my_record' | 'public_api' | 'fallback'
+
 export interface Preset {
   id: string
   name: string
@@ -31,6 +33,8 @@ export interface ProductInput {
   discountPercent: string
   expenseGroup: ExpenseGroup
   category: ExpenseCategory
+  storeId?: string
+  storeName?: string
 }
 
 export interface CalculatedProduct {
@@ -58,6 +62,8 @@ export interface PurchaseHistory {
   purchasedAt: string
   expenseGroup?: ExpenseGroup
   category?: ExpenseCategory
+  storeId?: string
+  storeName?: string
 }
 
 export interface BudgetSettings {
@@ -84,9 +90,22 @@ export interface ChecklistItem {
   unit: Unit
   estimatedPrice: number
   checked: boolean
+  favorite?: boolean
   presetId?: string
   expenseGroup?: ExpenseGroup
   category?: ExpenseCategory
+  storeId?: string
+  storeName?: string
+}
+
+export interface CustomProduct {
+  id: string
+  name: string
+  unit: Unit
+  defaultAmount: number
+  expenseGroup: ExpenseGroup
+  category: ExpenseCategory
+  createdAt: string
 }
 
 export interface BackupPayload {
@@ -99,6 +118,8 @@ export interface BackupPayload {
       | 'checklist'
       | 'checklistDetails'
       | 'myStores'
+      | 'defaultStore'
+      | 'customProducts'
       | 'ledger'
       | 'apiCache',
       unknown
@@ -153,4 +174,7 @@ export interface StoreProductPrice {
   updatedAt: string
   expenseGroup?: ExpenseGroup
   category?: ExpenseCategory
+  storeName?: string
+  source: StorePriceSource
+  sourceLabel: string
 }

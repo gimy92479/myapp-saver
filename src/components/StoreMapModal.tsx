@@ -31,6 +31,17 @@ const NATIONWIDE_REGIONS = [
   '제주',
 ] as const
 
+const NATIONWIDE_BRANDS = [
+  '이마트',
+  '홈플러스',
+  '롯데마트',
+  '코스트코',
+  '트레이더스',
+  '메가마트',
+  '노브랜드',
+  '하나로마트',
+] as const
+
 function getKakaoSdk(): KakaoSdk | undefined {
   return window.kakao
 }
@@ -44,7 +55,7 @@ function loadKakaoSdk(key: string): Promise<KakaoSdk> {
     }
 
     const script = document.createElement('script')
-    script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&libraries=services&autoload=false`
+    script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&libraries=services,clusterer&autoload=false`
     script.async = true
     script.onload = () => {
       const sdk = getKakaoSdk()
@@ -63,6 +74,11 @@ function inferBrand(name: string): string {
   if (name.includes('이마트')) return '이마트'
   if (name.includes('홈플러스')) return '홈플러스'
   if (name.includes('롯데마트')) return '롯데마트'
+  if (name.includes('코스트코')) return '코스트코'
+  if (name.includes('트레이더스')) return '트레이더스'
+  if (name.includes('메가마트')) return '메가마트'
+  if (name.includes('노브랜드')) return '노브랜드'
+  if (name.includes('하나로마트')) return '하나로마트'
   return '대형마트'
 }
 
@@ -103,6 +119,7 @@ export function StoreMapModal({
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const sdkRef = useRef<KakaoSdk | null>(null)
   const mapRef = useRef<KakaoMap | null>(null)
+  const clustererRef = useRef<KakaoMarkerClusterer | null>(null)
   const markersRef = useRef<KakaoMarker[]>([])
   const [mode, setMode] = useState<MapMode>('loading')
   const [query, setQuery] = useState('')
@@ -147,6 +164,8 @@ export function StoreMapModal({
   }, [open, mode])
 
   function clearMarkers() {
+    clustererRef.current?.clear()
+    clustererRef.current = null
     markersRef.current.forEach((marker) => marker.setMap(null))
     markersRef.current = []
   }
@@ -157,15 +176,22 @@ export function StoreMapModal({
     if (!sdk || !map) return
     clearMarkers()
 
-    nextStores.forEach((store) => {
+    const markers = nextStores.map((store) => {
       const marker = new sdk.maps.Marker({
         map,
         position: new sdk.maps.LatLng(store.lat, store.lng),
         title: store.name,
       })
       sdk.maps.event.addListener(marker, 'click', () => setSelected(store))
-      markersRef.current.push(marker)
+      return marker
     })
+    markersRef.current = markers
+    clustererRef.current = new sdk.maps.MarkerClusterer({
+      map,
+      averageCenter: true,
+      minLevel: 4,
+    })
+    clustererRef.current.addMarkers(markers)
     if (nationwide) {
       map.setCenter(new sdk.maps.LatLng(36.5, 127.8))
       map.setLevel(13)
@@ -226,14 +252,20 @@ export function StoreMapModal({
   async function searchNationwide() {
     setSearching(true)
     setNotice('전국 매장을 검색하는 중입니다…')
-    const gathered: MyStore[] = []
-
-    for (const region of NATIONWIDE_REGIONS) {
-      const regionStores = await searchKeywordPaged(
-        `${region} 대형마트`,
-      )
-      gathered.push(...regionStores)
-    }
+    const keywords = NATIONWIDE_REGIONS.flatMap((region) => [
+      `${region} 대형마트`,
+      ...NATIONWIDE_BRANDS.map((brand) => `${region} ${brand}`),
+    ])
+    const batches = await Promise.all(
+      keywords.map(async (keyword, index) => {
+        const result = await searchKeywordPaged(keyword)
+        setNotice(
+          `전국 매장 검색 중… ${index + 1}/${keywords.length}`,
+        )
+        return result
+      }),
+    )
+    const gathered = batches.flat()
 
     const next = uniqueStores(gathered)
     setSearching(false)
@@ -270,7 +302,7 @@ export function StoreMapModal({
 
     setSearching(true)
     setNotice('매장을 검색하는 중입니다…')
-    const brandKeyword = ['이마트', '홈플러스', '롯데마트'].some((brand) =>
+    const brandKeyword = NATIONWIDE_BRANDS.some((brand) =>
       keyword.includes(brand),
     )
     const next = await searchKeywordPaged(

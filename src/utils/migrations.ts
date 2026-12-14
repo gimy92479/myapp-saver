@@ -70,6 +70,7 @@ export function migrateChecklistItem(value: unknown): ChecklistItem | null {
     ...item,
     expenseGroup: item.expenseGroup ?? '식비',
     category: item.category ?? '신선식품',
+    favorite: item.favorite ?? false,
   }
 }
 

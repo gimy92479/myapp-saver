@@ -2,6 +2,7 @@ import type {
   BackupPayload,
   BudgetSettings,
   ChecklistItem,
+  CustomProduct,
   LedgerEntry,
   MyStore,
   PurchaseHistory,
@@ -14,6 +15,8 @@ const VALID_KEYS = new Set([
   'checklist',
   'checklistDetails',
   'myStores',
+  'defaultStore',
+  'customProducts',
   'ledger',
   'apiCache',
 ] as const)
@@ -71,6 +74,10 @@ export function isPurchaseHistory(value: unknown): value is PurchaseHistory {
     Number.isFinite(value.unitPrice) &&
     value.unitPrice > 0 &&
     typeof value.purchasedAt === 'string'
+    &&
+    (value.storeId === undefined || typeof value.storeId === 'string')
+    &&
+    (value.storeName === undefined || typeof value.storeName === 'string')
   )
 }
 
@@ -116,7 +123,10 @@ export function isChecklistItem(value: unknown): value is ChecklistItem {
     Number.isFinite(value.estimatedPrice) &&
     value.estimatedPrice >= 0 &&
     typeof value.checked === 'boolean' &&
-    (value.presetId === undefined || typeof value.presetId === 'string')
+    (value.favorite === undefined || typeof value.favorite === 'boolean') &&
+    (value.presetId === undefined || typeof value.presetId === 'string') &&
+    (value.storeId === undefined || typeof value.storeId === 'string') &&
+    (value.storeName === undefined || typeof value.storeName === 'string')
   )
 }
 
@@ -132,6 +142,32 @@ export function isMyStore(value: unknown): value is MyStore {
     typeof value.lng === 'number' &&
     Number.isFinite(value.lng) &&
     typeof value.consumerStoreId === 'string' &&
+    typeof value.createdAt === 'string'
+  )
+}
+
+export function isCustomProduct(value: unknown): value is CustomProduct {
+  if (!isObject(value)) return false
+  return (
+    typeof value.id === 'string' &&
+    typeof value.name === 'string' &&
+    (value.unit === 'g' ||
+      value.unit === 'ml' ||
+      value.unit === 'ea' ||
+      value.unit === 'roll' ||
+      value.unit === 'sheet' ||
+      value.unit === 'pack') &&
+    typeof value.defaultAmount === 'number' &&
+    Number.isFinite(value.defaultAmount) &&
+    value.defaultAmount > 0 &&
+    (value.expenseGroup === '식비' ||
+      value.expenseGroup === '생필품/생활비') &&
+    (value.category === '신선식품' ||
+      value.category === '가공식품/간식' ||
+      value.category === '외식/배달' ||
+      value.category === '세탁/주방세제' ||
+      value.category === '욕실/위생용품' ||
+      value.category === '생활잡화/기타') &&
     typeof value.createdAt === 'string'
   )
 }
@@ -202,6 +238,19 @@ export function validateBackupPayload(value: unknown): value is BackupPayload {
     return false
   }
   if (
+    data.customProducts !== undefined &&
+    (!Array.isArray(data.customProducts) ||
+      !data.customProducts.every(isCustomProduct))
+  ) {
+    return false
+  }
+  if (
+    data.defaultStore !== undefined &&
+    typeof data.defaultStore !== 'string'
+  ) {
+    return false
+  }
+  if (
     data.ledger !== undefined &&
     (!Array.isArray(data.ledger) || !data.ledger.every(isLedgerEntry))
   ) {
@@ -252,6 +301,8 @@ export function storageKeyForBackup(key: keyof BackupPayload['data']): string {
     checklist: STORAGE_KEYS.checklist,
     checklistDetails: STORAGE_KEYS.checklistDetails,
     myStores: STORAGE_KEYS.myStores,
+    defaultStore: STORAGE_KEYS.defaultStore,
+    customProducts: STORAGE_KEYS.customProducts,
     ledger: STORAGE_KEYS.ledger,
     apiCache: STORAGE_KEYS.apiCache,
   }

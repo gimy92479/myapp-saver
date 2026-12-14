@@ -8,6 +8,10 @@ interface MyStoresPanelProps {
   onCloseMap: () => void
   onAdd: (store: MyStore) => void
   onRemove: (id: string) => void
+  selectedStoreId: string
+  onSelect: (id: string) => void
+  defaultStoreId: string
+  onSetDefault: (id: string) => void
 }
 
 export function MyStoresPanel({
@@ -17,6 +21,10 @@ export function MyStoresPanel({
   onCloseMap,
   onAdd,
   onRemove,
+  selectedStoreId,
+  onSelect,
+  defaultStoreId,
+  onSetDefault,
 }: MyStoresPanelProps) {
   return (
     <>
@@ -40,12 +48,31 @@ export function MyStoresPanel({
         ) : (
           <div className="my-store-list">
             {stores.map((store) => (
-              <article key={store.id}>
-                <div>
+              <article
+                key={store.id}
+                className={`${selectedStoreId === store.id ? 'is-selected' : ''} ${
+                  defaultStoreId === store.id ? 'is-default' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  className="store-select-button"
+                  onClick={() => onSelect(store.id)}
+                >
                   <span>{store.brand}</span>
                   <b>{store.name}</b>
                   <small>{store.address}</small>
-                </div>
+                </button>
+                <button
+                  type="button"
+                  className={`default-store-button ${
+                    defaultStoreId === store.id ? 'is-default' : ''
+                  }`}
+                  onClick={() => onSetDefault(store.id)}
+                  aria-label={`${store.name} 기본 마트 ${defaultStoreId === store.id ? '설정됨' : '설정'}`}
+                >
+                  {defaultStoreId === store.id ? '기본 마트' : '기본으로'}
+                </button>
                 <button
                   type="button"
                   onClick={() => onRemove(store.id)}

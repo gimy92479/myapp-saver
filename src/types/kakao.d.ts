@@ -26,6 +26,11 @@ interface KakaoMarker {
   setMap(map: KakaoMap | null): void
 }
 
+interface KakaoMarkerClusterer {
+  addMarkers(markers: KakaoMarker[]): void
+  clear(): void
+}
+
 interface KakaoMapApi {
   Map: new (
     container: HTMLElement,
@@ -37,6 +42,11 @@ interface KakaoMapApi {
     position: KakaoLatLng
     title?: string
   }) => KakaoMarker
+  MarkerClusterer: new (options: {
+    map: KakaoMap
+    averageCenter?: boolean
+    minLevel?: number
+  }) => KakaoMarkerClusterer
   event: {
     addListener(
       target: KakaoMarker,

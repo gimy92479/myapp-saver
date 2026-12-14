@@ -1,14 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BudgetPanel } from './components/BudgetPanel'
 import { BackupPanel } from './components/BackupPanel'
+import { CartStoreComparison } from './components/CartStoreComparison'
 import { ChecklistPanel } from './components/ChecklistPanel'
-import { ComparisonPanel } from './components/ComparisonPanel'
 import { HistoryPanel } from './components/HistoryPanel'
 import { LedgerPanel } from './components/LedgerPanel'
 import { MarketPriceCard } from './components/MarketPriceCard'
 import { MyStoresPanel } from './components/MyStoresPanel'
-import { PresetGrid } from './components/PresetGrid'
-import { ProductCard } from './components/ProductCard'
 import { SavingsReport } from './components/SavingsReport'
 import { StoreComparisonCard } from './components/StoreComparisonCard'
 import { presets } from './data/presets'
@@ -16,6 +14,9 @@ import type {
   BudgetSettings,
   BackupPayload,
   ChecklistItem,
+  CustomProduct,
+  ExpenseCategory,
+  ExpenseGroup,
   LedgerEntry,
   MyStore,
   Preset,
@@ -27,6 +28,7 @@ import {
   createBackupPayload,
   downloadBackup,
   isMyStore,
+  isCustomProduct,
   parseBackup,
   storageKeyForBackup,
 } from './utils/backup'
@@ -37,12 +39,10 @@ import {
   migratePurchaseHistory,
 } from './utils/migrations'
 import {
-  calculateComparison,
   calculateUnitPrice,
   getCurrentMonthKey,
-  getProductValidation,
-  parsePositiveNumber,
 } from './utils/calculations'
+import { getIntegratedStorePrices } from './services/storePriceService'
 import {
   readStorage,
   STORAGE_KEYS,
@@ -92,6 +92,23 @@ function readMyStores(): MyStore[] {
   return Array.isArray(value) ? value.filter(isMyStore).slice(0, 5) : []
 }
 
+function readCustomProducts(): CustomProduct[] {
+  const value = readStorage<unknown>(STORAGE_KEYS.customProducts, [])
+  return Array.isArray(value)
+    ? value.filter(isCustomProduct).slice(0, 100)
+    : []
+}
+
+function readDefaultStoreId(stores: MyStore[]): string {
+  const stored = readStorage<unknown>(STORAGE_KEYS.defaultStore, '')
+  const valid =
+    typeof stored === 'string' &&
+    stores.some((store) => store.id === stored)
+  const defaultId = valid ? stored : stores[0]?.id ?? ''
+  if (defaultId) writeStorage(STORAGE_KEYS.defaultStore, defaultId)
+  return defaultId
+}
+
 function normalizeChecklistDetails(
   value: unknown,
   checkedPresetIds: string[],
@@ -103,7 +120,7 @@ function normalizeChecklistDetails(
     : []
   const merged = details.map((item) =>
     item.presetId
-      ? { ...item, checked: checkedPresetIds.includes(item.presetId) }
+      ? { ...item, favorite: checkedPresetIds.includes(item.presetId) }
       : item,
   )
 
@@ -117,6 +134,7 @@ function normalizeChecklistDetails(
         estimatedPrice: 0,
         checked: checkedPresetIds.includes(preset.id),
         presetId: preset.id,
+        favorite: checkedPresetIds.includes(preset.id),
         expenseGroup: preset.expenseGroup,
         category: preset.category,
       })
@@ -155,12 +173,17 @@ function createHistoryId() {
 
 export default function App() {
   const [productA, setProductA] = useState<ProductInput>(emptyProduct)
-  const [productB, setProductB] = useState<ProductInput>(emptyProduct)
   const [history, setHistory] = useState<PurchaseHistory[]>(readHistory)
   const [budget, setBudget] = useState<BudgetSettings>(readBudget)
   const [checklist, setChecklist] = useState<string[]>(readChecklist)
   const [ledger, setLedger] = useState<LedgerEntry[]>(readLedger)
   const [myStores, setMyStores] = useState<MyStore[]>(readMyStores)
+  const [customProducts, setCustomProducts] =
+    useState<CustomProduct[]>(readCustomProducts)
+  const [defaultStoreId, setDefaultStoreId] = useState(() =>
+    readDefaultStoreId(myStores),
+  )
+  const [selectedStoreId, setSelectedStoreId] = useState(defaultStoreId)
   const [storeMapOpen, setStoreMapOpen] = useState(false)
   const [checklistDetails, setChecklistDetails] = useState<ChecklistItem[]>(() =>
     readChecklistDetails(checklist),
@@ -178,21 +201,18 @@ export default function App() {
     ]),
   ].sort((a, b) => b.localeCompare(a))
 
-  const aResult = calculateUnitPrice(
-    productA.price,
-    productA.quantity,
-    productA.unit,
-    productA.promotion,
-    productA.discountPercent,
-  )
-  const bResult = calculateUnitPrice(
-    productB.price,
-    productB.quantity,
-    productB.unit,
-    productB.promotion,
-    productB.discountPercent,
-  )
-  const comparison = calculateComparison(productA, productB)
+
+  useEffect(() => {
+    const unassignedCartItems = checklistDetails.filter(
+      (item) => item.checked && !item.storeId,
+    )
+    if (defaultStoreId && unassignedCartItems.length > 0) {
+      void applyDefaultStorePriceToItems(
+        unassignedCartItems,
+        defaultStoreId,
+      )
+    }
+  }, [])
 
   function persistHistory(next: PurchaseHistory[]) {
     setHistory(next)
@@ -211,7 +231,7 @@ export default function App() {
   function persistChecklistDetails(next: ChecklistItem[]) {
     setChecklistDetails(next)
     const nextChecklist = next
-      .filter((item) => item.checked && item.presetId)
+      .filter((item) => item.favorite && item.presetId)
       .map((item) => item.presetId as string)
     setChecklist(nextChecklist)
     if (
@@ -229,6 +249,127 @@ export default function App() {
     }
   }
 
+  function persistCustomProducts(next: CustomProduct[]) {
+    setCustomProducts(next)
+    if (!writeStorage(STORAGE_KEYS.customProducts, next)) {
+      setStorageNotice('직접 추가 제품 저장에 실패했습니다.')
+    }
+  }
+
+  function addCustomProduct(
+    product: Omit<CustomProduct, 'id' | 'createdAt'>,
+  ) {
+    const normalized = product.name.trim().toLowerCase()
+    if (
+      customProducts.some(
+        (item) =>
+          item.name.trim().toLowerCase() === normalized &&
+          item.unit === product.unit,
+      )
+    ) {
+      setStorageNotice('이미 직접 추가된 제품입니다.')
+      return
+    }
+    const next: CustomProduct = {
+      ...product,
+      id: createHistoryId(),
+      name: product.name.trim(),
+      expenseGroup:
+        product.expenseGroup === '식비' ||
+        product.expenseGroup === '생필품/생활비'
+          ? product.expenseGroup
+          : '식비',
+      category:
+        product.category === '신선식품' ||
+        product.category === '가공식품/간식' ||
+        product.category === '외식/배달' ||
+        product.category === '세탁/주방세제' ||
+        product.category === '욕실/위생용품' ||
+        product.category === '생활잡화/기타'
+          ? product.category
+          : '신선식품',
+      createdAt: new Date().toISOString(),
+    }
+    persistCustomProducts([...customProducts, next])
+    setStorageNotice(`${next.name} 제품을 직접 추가했습니다.`)
+  }
+
+  function persistDefaultStoreId(storeId: string) {
+    setDefaultStoreId(storeId)
+    writeStorage(STORAGE_KEYS.defaultStore, storeId)
+  }
+
+  async function applyDefaultStorePriceToItems(
+    items: ChecklistItem[],
+    storeId: string,
+  ) {
+    const store = myStores.find((item) => item.id === storeId)
+    if (!store || items.length === 0) return
+
+    try {
+      const pricedItems = await Promise.all(
+        items.map(async (item) => {
+          const fallbackOverride =
+            (item.storeId === undefined || item.storeId === store.id) &&
+            item.estimatedPrice > 0
+              ? {
+                  price: item.estimatedPrice,
+                  amount: item.quantity,
+                }
+              : undefined
+          const results = await getIntegratedStorePrices(
+            [store],
+            item.name,
+            item.unit,
+            history,
+            fallbackOverride,
+          )
+          const price = results[0]
+          return {
+            ...item,
+            estimatedPrice: price?.price ?? item.estimatedPrice,
+            storeId: store.id,
+            storeName: store.name,
+          }
+        }),
+      )
+
+      setChecklistDetails((current) => {
+        const priceById = new Map(
+          pricedItems.map((item) => [item.id, item]),
+        )
+        const next = current.map(
+          (item) => priceById.get(item.id) ?? item,
+        )
+        const nextChecklist = next
+          .filter((item) => item.favorite && item.presetId)
+          .map((item) => item.presetId as string)
+        writeStorage(STORAGE_KEYS.checklistDetails, next)
+        writeStorage(STORAGE_KEYS.checklist, nextChecklist)
+        setChecklist(nextChecklist)
+        return next
+      })
+    } catch {
+      setStorageNotice('기본 마트 시세를 불러오지 못했습니다.')
+    }
+  }
+
+  function applyDefaultStorePriceToItem(item: ChecklistItem) {
+    if (defaultStoreId) {
+      void applyDefaultStorePriceToItems([item], defaultStoreId)
+    }
+  }
+
+  function setDefaultStore(storeId: string) {
+    if (!myStores.some((store) => store.id === storeId)) return
+    persistDefaultStoreId(storeId)
+    setStorageNotice('기본 마트를 변경했습니다.')
+    void applyDefaultStorePriceToItems(
+      checklistDetails.filter((item) => item.checked),
+      storeId,
+    )
+  }
+
   function addMyStore(store: MyStore) {
     if (myStores.length >= 5) {
       setStorageNotice('나의 마트는 최대 5곳까지 등록할 수 있습니다.')
@@ -244,11 +385,29 @@ export default function App() {
       return
     }
     persistMyStores([...myStores, store])
+    if (!defaultStoreId) {
+      persistDefaultStoreId(store.id)
+      setSelectedStoreId(store.id)
+    }
     setStorageNotice(`${store.name}을(를) 나의 마트에 추가했습니다.`)
   }
 
   function removeMyStore(id: string) {
-    persistMyStores(myStores.filter((store) => store.id !== id))
+    const nextStores = myStores.filter((store) => store.id !== id)
+    persistMyStores(nextStores)
+    if (selectedStoreId === id) {
+      setSelectedStoreId(nextStores[0]?.id ?? '')
+    }
+    if (defaultStoreId === id) {
+      const nextDefault = nextStores[0]?.id ?? ''
+      persistDefaultStoreId(nextDefault)
+      if (nextDefault) {
+        void applyDefaultStorePriceToItems(
+          checklistDetails.filter((item) => item.checked),
+          nextDefault,
+        )
+      }
+    }
     setStorageNotice('나의 마트에서 삭제했습니다.')
   }
 
@@ -259,7 +418,41 @@ export default function App() {
       checked: true,
     }
     persistChecklistDetails([nextItem, ...checklistDetails])
-    setStorageNotice(`${item.name}을(를) 체크리스트에 추가했습니다.`)
+    applyDefaultStorePriceToItem(nextItem)
+    setStorageNotice(`${item.name}을(를) 장바구니에 담았습니다.`)
+  }
+
+  function addPresetToCart(preset: Preset) {
+    const existing = checklistDetails.find(
+      (item) => item.presetId === preset.id,
+    )
+    let cartItem: ChecklistItem
+    if (existing) {
+      cartItem = { ...existing, checked: true }
+      persistChecklistDetails(
+        checklistDetails.map((item) =>
+          item.presetId === preset.id
+            ? { ...item, checked: true }
+            : item,
+        ),
+      )
+    } else {
+      cartItem = {
+        id: `preset-${preset.id}`,
+        name: preset.name,
+        quantity: preset.defaultQuantity,
+        unit: preset.unit,
+        estimatedPrice: 0,
+        checked: true,
+        favorite: false,
+        presetId: preset.id,
+        expenseGroup: preset.expenseGroup,
+        category: preset.category,
+      }
+      persistChecklistDetails([cartItem, ...checklistDetails])
+    }
+    applyDefaultStorePriceToItem(cartItem)
+    setStorageNotice(`${preset.name}을(를) 장바구니에 담았습니다.`)
   }
 
   function updateChecklistItem(id: string, patch: Partial<ChecklistItem>) {
@@ -331,6 +524,8 @@ export default function App() {
         purchasedAt,
         expenseGroup: item.expenseGroup ?? '식비',
         category: item.category ?? '신선식품',
+        storeId: item.storeId,
+        storeName: item.storeName,
       })
     }
     persistHistory([...entries, ...history])
@@ -368,41 +563,6 @@ export default function App() {
     setStorageNotice('모든 생활비 가계부 내역을 초기화했습니다.')
   }
 
-  function confirmPurchase(product: ProductInput) {
-    const validation = getProductValidation(product)
-    const price = parsePositiveNumber(product.price)
-    const quantity = parsePositiveNumber(product.quantity)
-    if (validation || price === null || quantity === null) {
-      setStorageNotice(validation ?? '올바른 값을 입력해 주세요.')
-      return
-    }
-
-    const unitPriceResult = calculateUnitPrice(
-      price,
-      quantity,
-      product.unit,
-      product.promotion,
-      product.discountPercent,
-    )
-    if (!unitPriceResult) {
-      setStorageNotice('단위 가격을 계산할 수 없습니다.')
-      return
-    }
-
-    const entry: PurchaseHistory = {
-      id: createHistoryId(),
-      itemName: product.name.trim(),
-      price,
-      quantity,
-      unit: product.unit,
-      unitPrice: unitPriceResult.unitPrice,
-      purchasedAt: new Date().toISOString(),
-      expenseGroup: product.expenseGroup,
-      category: product.category,
-    }
-    persistHistory([entry, ...history])
-    setStorageNotice(`${entry.itemName} 구매가 확정되었습니다.`)
-  }
 
   function deleteHistory(id: string) {
     persistHistory(history.filter((entry) => entry.id !== id))
@@ -438,22 +598,6 @@ export default function App() {
     }
   }
 
-  function applyPreset(preset: Preset) {
-    const next = {
-      name: preset.name,
-      price: '',
-      quantity: String(preset.defaultQuantity),
-      unit: preset.unit,
-      promotion: 'none' as const,
-      discountPercent: '',
-      expenseGroup: preset.expenseGroup,
-      category: preset.category,
-    }
-    setProductA(next)
-    setProductB(next)
-    setStorageNotice(`${preset.name} 프리셋을 적용했습니다.`)
-  }
-
   function applyStoreToComparison(price: StoreProductPrice) {
     setProductA({
       name: price.productName,
@@ -464,6 +608,8 @@ export default function App() {
       discountPercent: '',
       expenseGroup: price.expenseGroup ?? '식비',
       category: price.category ?? '신선식품',
+      storeId: price.storeId,
+      storeName: price.storeName,
     })
     setStorageNotice(`${price.productName} 가격을 단가 비교기에 채웠습니다.`)
   }
@@ -476,11 +622,52 @@ export default function App() {
       estimatedPrice: price.price,
       expenseGroup: price.expenseGroup ?? '식비',
       category: price.category ?? '신선식품',
+      storeId: price.storeId,
+      storeName: price.storeName,
     })
-    setStorageNotice(`${price.productName}을(를) 체크리스트에 추가했습니다.`)
+    setStorageNotice(`${price.productName}을(를) 장바구니에 추가했습니다.`)
   }
 
-  function toggleChecklist(presetId: string) {
+  function saveStoreDirect(
+    store: MyStore,
+    itemName: string,
+    price: number,
+    amount: number,
+    unit: ProductInput['unit'],
+    expenseGroup?: ExpenseGroup,
+    category?: ExpenseCategory,
+  ) {
+    const result = calculateUnitPrice(price, amount, unit)
+    if (!result) {
+      setStorageNotice('실제 판매가를 계산할 수 없습니다.')
+      return
+    }
+    const entry: PurchaseHistory = {
+      id: createHistoryId(),
+      itemName,
+      price,
+      quantity: amount,
+      unit,
+      unitPrice: result.unitPrice,
+      purchasedAt: new Date().toISOString(),
+      expenseGroup:
+        expenseGroup ??
+        (unit === 'roll' || unit === 'sheet' || unit === 'pack'
+          ? '생필품/생활비'
+          : '식비'),
+      category:
+        category ??
+        (unit === 'roll' || unit === 'sheet' || unit === 'pack'
+          ? '생활잡화/기타'
+          : '신선식품'),
+      storeId: store.id,
+      storeName: store.name,
+    }
+    persistHistory([entry, ...history])
+    setStorageNotice(`${store.name}의 ${itemName} 실제 판매가를 내 기록으로 저장했습니다.`)
+  }
+
+  function toggleFavorite(presetId: string) {
     const preset = presets.find((item) => item.id === presetId)
     if (!preset) return
     const existing = checklistDetails.find(
@@ -490,7 +677,7 @@ export default function App() {
       persistChecklistDetails(
         checklistDetails.map((item) =>
           item.presetId === presetId
-            ? { ...item, checked: !item.checked }
+            ? { ...item, favorite: !item.favorite }
             : item,
         ),
       )
@@ -502,7 +689,8 @@ export default function App() {
           quantity: preset.defaultQuantity,
           unit: preset.unit,
           estimatedPrice: 0,
-          checked: true,
+          checked: false,
+          favorite: true,
           presetId: preset.id,
           expenseGroup: preset.expenseGroup,
           category: preset.category,
@@ -519,6 +707,8 @@ export default function App() {
       checklist,
       checklistDetails,
       myStores,
+      customProducts,
+      defaultStore: defaultStoreId,
       ledger,
       apiCache: readStorage<unknown>(STORAGE_KEYS.apiCache, {}),
     })
@@ -571,6 +761,19 @@ export default function App() {
           : [],
       )
     }
+    if (data.customProducts !== undefined) {
+      setCustomProducts(
+        Array.isArray(data.customProducts)
+          ? data.customProducts.filter(isCustomProduct).slice(0, 100)
+          : [],
+      )
+    }
+    if (
+      data.defaultStore !== undefined &&
+      typeof data.defaultStore === 'string'
+    ) {
+      persistDefaultStoreId(data.defaultStore)
+    }
 
     const nextChecklist =
       data.checklist !== undefined && Array.isArray(data.checklist)
@@ -609,48 +812,37 @@ export default function App() {
         </div>
       )}
 
-      <section className="section-block comparison-section">
-        <div className="section-heading">
-          <div>
-            <span className="eyebrow">A / B 상품 비교</span>
-            <h2>단위 가격 환산</h2>
-          </div>
-          <span className="section-caption">같은 단위만 비교해요</span>
-        </div>
-        <div className="product-grid">
-          <ProductCard
-            label="A"
-            value={productA}
-            result={aResult}
-            isWinner={comparison.winner === 'A'}
-            onChange={setProductA}
-            onConfirm={() => confirmPurchase(productA)}
-          />
-          <ProductCard
-            label="B"
-            value={productB}
-            result={bResult}
-            isWinner={comparison.winner === 'B'}
-            onChange={setProductB}
-            onConfirm={() => confirmPurchase(productB)}
-          />
-        </div>
-        <ComparisonPanel comparison={comparison} />
-      </section>
-
-      <PresetGrid
-        presets={presets}
-        checklist={checklist}
-        onApply={applyPreset}
-        onToggleChecklist={toggleChecklist}
-      />
-
       <ChecklistPanel
         items={checklistDetails}
         onAdd={addChecklistItem}
         onUpdate={updateChecklistItem}
         onDelete={deleteChecklistItem}
         onBulkConfirm={bulkConfirmChecklist}
+      />
+
+      <StoreComparisonCard
+        stores={myStores}
+        itemName={productA.name}
+        unit={productA.unit}
+        selectedStoreId={selectedStoreId}
+        history={history}
+        onOpenMap={() => setStoreMapOpen(true)}
+        onApplyToComparison={applyStoreToComparison}
+        onAddToChecklist={addStoreToChecklist}
+        onSaveDirect={saveStoreDirect}
+        customProducts={customProducts}
+        onAddCustom={addCustomProduct}
+        presets={presets}
+        favoriteIds={checklist}
+        onToggleFavorite={toggleFavorite}
+        onDoubleClickAdd={addPresetToCart}
+      />
+
+      <CartStoreComparison
+        stores={myStores}
+        cartItems={checklistDetails.filter((item) => item.checked)}
+        history={history}
+        onOpenMap={() => setStoreMapOpen(true)}
       />
 
       <MarketPriceCard itemName={productA.name} unit={productA.unit} />
@@ -662,15 +854,10 @@ export default function App() {
         onCloseMap={() => setStoreMapOpen(false)}
         onAdd={addMyStore}
         onRemove={removeMyStore}
-      />
-
-      <StoreComparisonCard
-        stores={myStores}
-        itemName={productA.name}
-        unit={productA.unit}
-        onOpenMap={() => setStoreMapOpen(true)}
-        onApplyToComparison={applyStoreToComparison}
-        onAddToChecklist={addStoreToChecklist}
+        selectedStoreId={selectedStoreId}
+        onSelect={setSelectedStoreId}
+        defaultStoreId={defaultStoreId}
+        onSetDefault={setDefaultStore}
       />
 
       <BudgetPanel

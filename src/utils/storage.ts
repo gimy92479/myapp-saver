@@ -4,6 +4,8 @@ export const STORAGE_KEYS = {
   checklist: 'grocery_note_v1_checklist',
   checklistDetails: 'grocery_note_v1_checklist_details',
   myStores: 'grocery_note_v1_my_stores',
+  defaultStore: 'grocery_note_v1_default_store',
+  customProducts: 'grocery_note_v1_custom_products',
   ledger: 'grocery_note_v1_ledger',
   apiCache: 'grocery_note_v1_api_cache',
 } as const
